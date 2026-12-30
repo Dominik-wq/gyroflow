@@ -218,7 +218,7 @@ namespace GyroflowXbox
                 ulong limit = MemoryManager.AppMemoryUsageLimit;
                 ulong expectedLimit = MemoryManager.ExpectedAppMemoryUsageLimit;
                 ulong usage = MemoryManager.AppMemoryUsage;
-                MemoryManager.AppMemoryUsageLevel level = MemoryManager.AppMemoryUsageLevel;
+                Windows.System.AppMemoryUsageLevel level = MemoryManager.AppMemoryUsageLevel;
                 sb.AppendLine("Paměť aplikace: limit " + FormatBytes(limit) +
                               ", očekávaný limit " + FormatBytes(expectedLimit) +
                               ", využito " + FormatBytes(usage) + ", úroveň " + level);
