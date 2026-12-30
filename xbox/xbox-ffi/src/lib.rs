@@ -581,7 +581,7 @@ fn run_wgpu_minimal_texture_test() -> Result<(), String> {
 
     let total = (W * H * 4) as usize;
     log::info!(
-        "minimal DX12 texture upload/readback poll: {:?}; first={first:?}, center={center:?}, nonzero={nonzero}/{total}",
+        "minimal DX12 texture sampling/upload/readback poll: {:?}; first={first:?}, center={center:?}, nonzero={nonzero}/{total}",
         poll_result
     );
     if nonzero == 0 || center != [200, 200, 200, 200] {
