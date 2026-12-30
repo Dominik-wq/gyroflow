@@ -47,7 +47,7 @@ jobs:
         run: |
           cargo build --release --manifest-path xbox/xbox-ffi/Cargo.toml `
             --target x86_64-uwp-windows-msvc `
-            -Z build-std=std,panic_abort `
+            -Z build-std=std,panic_unwind `
             --target-dir xbox/build/rust
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item xbox/build/rust/x86_64-uwp-windows-msvc/release/gyroflow_xbox_ffi.lib |

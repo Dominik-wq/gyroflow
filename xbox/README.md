@@ -19,7 +19,7 @@ Video pipeline (Media Foundation decode/encode, `.gcsv`, batch render) v této f
 
 Build běží na `windows-2022` a dělá:
 
-- `cargo build --release --target x86_64-uwp-windows-msvc -Z build-std=std,panic_abort` pro `xbox/xbox-ffi` (staticlib),
+- `cargo build --release --target x86_64-uwp-windows-msvc -Z build-std=std,panic_unwind` pro `xbox/xbox-ffi` (staticlib),
 - MSVC UWP DLL `xbox/engine` (C++ wrapper + link Rust staticlib),
 - C#/XAML UWP shell `xbox/shell`,
 - podepsání dočasným self-signed certifikátem (`CN=GyroflowDev`) a zabalení do MSIX.
@@ -84,7 +84,7 @@ Rust část (nightly s `rust-src`):
 ```powershell
 rustup toolchain install nightly --profile minimal --component rust-src
 cargo +nightly build --release --manifest-path xbox/xbox-ffi/Cargo.toml `
-  --target x86_64-uwp-windows-msvc -Z build-std=std,panic_abort --target-dir xbox/build/rust
+  --target x86_64-uwp-windows-msvc -Z build-std=std,panic_unwind --target-dir xbox/build/rust
 ```
 
 C# UWP shell (vyžaduje Visual Studio 2022 s UWP workloadem, UWP C++ nástroji v142 a Windows SDK 10.0.22621 / 10.0.19041):

@@ -121,4 +121,36 @@ __declspec(dllexport) void gf_engine_clear_log() {
     g_log.clear();
 }
 
+// ---------------------------------------------------------------------------
+// UWP link compatibility
+//
+// Rust std's Windows process support references NtCreateNamedPipeFile from
+// ntdll.dll. That symbol is absent from the UWP import libraries, so linking
+// the Rust staticlib into this AppContainer DLL fails with LNK2001. The batch
+// renderer never spawns child processes; a stub keeps the import satisfied and
+// reports STATUS_NOT_IMPLEMENTED if it were ever called.
+constexpr long kStatusNotImplemented = 0xC0000002L;
+
+long WINAPI NtCreateNamedPipeFileStub(
+    void* /* FileHandle */,
+    unsigned long /* DesiredAccess */,
+    const void* /* ObjectAttributes */,
+    void* /* IoStatusBlock */,
+    unsigned long /* ShareAccess */,
+    unsigned long /* CreateDisposition */,
+    unsigned long /* CreateOptions */,
+    unsigned long /* NamedPipeType */,
+    unsigned long /* ReadMode */,
+    unsigned long /* CompletionMode */,
+    unsigned long /* MaximumInstances */,
+    unsigned long /* InboundQuota */,
+    unsigned long /* OutboundQuota */,
+    const unsigned long long* /* DefaultTimeout */)
+{
+    return kStatusNotImplemented;
+}
+
+// Data symbol referenced by the Rust code (import thunk table entry).
+void* __imp_NtCreateNamedPipeFile = reinterpret_cast<void*>(&NtCreateNamedPipeFileStub);
+
 } // extern "C"
