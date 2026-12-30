@@ -85,10 +85,14 @@ cubecl = { git = "https://github.com/tracel-ai/cubecl", rev = "6ef45d13e28b51b24
 sha2 = { version = "0.11", optional = true }
 ureq = { version = "3.6", optional = true }
 
-wgpu = { version = "31.0.1", features = ["spirv", "naga-ir"] }
-
 [target.'cfg(not(target_vendor = "uwp"))'.dependencies]
+wgpu = { version = "31.0.1", features = ["spirv", "naga-ir"] }
 app_dirs2 = { git = "https://github.com/app-dirs-rs/app_dirs2.git", version = "2.5" }
+
+# Xbox/UWP: DX12-only. Disabling the GL backend drops the WGL/opengl32/gdi32 imports that
+# wgpu-hal's gles backend would otherwise statically link into the AppContainer DLL.
+[target.'cfg(target_vendor = "uwp")'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "dx12", "wgsl", "spirv", "naga-ir"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = "0.6"
