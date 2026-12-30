@@ -131,7 +131,7 @@ __declspec(dllexport) void gf_engine_clear_log() {
 // reports STATUS_NOT_IMPLEMENTED if it were ever called.
 constexpr long kStatusNotImplemented = 0xC0000002L;
 
-long WINAPI NtCreateNamedPipeFileStub(
+long __stdcall NtCreateNamedPipeFileStub(
     void* /* FileHandle */,
     unsigned long /* DesiredAccess */,
     const void* /* ObjectAttributes */,
