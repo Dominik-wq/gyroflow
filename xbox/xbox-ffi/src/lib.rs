@@ -161,9 +161,197 @@ fn run_self_test() -> Result<(), String> {
         }
     }
 
-    // One synthetic frame through the wgpu compute/render kernel
+    // Isolate the DX12 render-target and texture-to-CPU readback first.
+    run_wgpu_minimal_render_test()?;
+
+    // One synthetic frame through the Gyroflow wgpu compute/render kernel.
     run_wgpu_frame_test()?;
     log::info!("=== SELF-TEST OK ===");
+    Ok(())
+}
+
+fn run_wgpu_minimal_render_test() -> Result<(), String> {
+    use wgpu::{
+        Backends, BufferUsages, Color, ColorTargetState, ColorWrites,
+        CommandEncoderDescriptor, InstanceDescriptor,
+        Instance, LoadOp, MapMode, MultisampleState, Operations,
+        Origin3d, PrimitiveState, PrimitiveTopology,
+        RenderPassDescriptor, ShaderModuleDescriptor, ShaderSource,
+        StoreOp, TexelCopyBufferInfo, TexelCopyBufferLayout,
+        TexelCopyTextureInfo, TextureAspect, TextureDescriptor,
+        TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
+        VertexState,
+    };
+
+    let mut instance_desc = InstanceDescriptor::new_without_display_handle();
+    instance_desc.backends = Backends::DX12;
+    let instance = Instance::new(instance_desc);
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        ..Default::default()
+    }))
+    .map_err(|e| format!("minimal DX12 test: no adapter: {e:?}"))?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("gyroflow-xbox-minimal-test"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        default_queue: wgpu::QueueDescriptor { label: Some("gyroflow-xbox-minimal-test") },
+        trace: wgpu::Trace::Off,
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+    }))
+    .map_err(|e| format!("minimal DX12 test: request_device failed: {e:?}"))?;
+
+    const W: u32 = 64;
+    const H: u32 = 64;
+    let target = device.create_texture(&TextureDescriptor {
+        label: Some("minimal-render-target"),
+        size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
+        view_formats: &[],
+    });
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("minimal-readback"),
+        size: (W * H * 4) as u64,
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let shader = device.create_shader_module(ShaderModuleDescriptor {
+        label: Some("minimal-red-shader"),
+        source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(r#"
+            @vertex
+            fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+                let p = array<vec2<f32>, 3>(
+                    vec2<f32>(-1.0, -3.0),
+                    vec2<f32>(3.0, 1.0),
+                    vec2<f32>(-1.0, 1.0)
+                );
+                return vec4<f32>(p[i], 0.0, 1.0);
+            }
+
+            @fragment
+            fn fs() -> @location(0) vec4<f32> {
+                return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+            }
+        "#)),
+    });
+
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("minimal-pipeline-layout"),
+        bind_group_layouts: &[],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("minimal-render-pipeline"),
+        layout: Some(&pipeline_layout),
+        vertex: VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            targets: &[Some(ColorTargetState {
+                format: TextureFormat::Rgba8Unorm,
+                blend: None,
+                write_mask: ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let view = target.create_view(&TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("minimal-render-encoder"),
+    });
+    {
+        let mut rpass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("minimal-render-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Color::BLACK),
+                    store: StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rpass.set_pipeline(&pipeline);
+        rpass.draw(0..3, 0..1);
+    }
+    encoder.copy_texture_to_buffer(
+        TexelCopyTextureInfo {
+            texture: &target,
+            mip_level: 0,
+            origin: Origin3d::ZERO,
+            aspect: TextureAspect::All,
+        },
+        TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(W * 4),
+                rows_per_image: Some(H),
+            },
+        },
+        wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+    );
+
+    let submission = queue.submit([encoder.finish()]);
+    let slice = staging.slice(..);
+    let (sender, receiver) = futures_intrusive::channel::shared::oneshot_channel();
+    slice.map_async(MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
+    let poll_result = device.poll(wgpu::PollType::Wait { submission_index: submission.into(), timeout: None });
+    log::info!("minimal DX12 render/readback poll: {:?}", poll_result);
+
+    let mut pixel = [0u8; 4];
+    let mut red_bytes;
+    match pollster::block_on(receiver.receive()) {
+        Some(Ok(())) => {
+            let data = slice.get_mapped_range().map_err(|e| format!("minimal DX12 test: get_mapped_range failed: {e:?}"))?;
+            red_bytes = data.chunks_exact(4).filter(|p| p[0] > 200 && p[1] < 20 && p[2] < 20 && p[3] > 200).count();
+            let i = ((H as usize / 2) * (W as usize * 4)) + (W as usize / 2) * 4;
+            pixel.copy_from_slice(&data[i..i + 4]);
+            drop(data);
+            staging.unmap();
+        }
+        result => {
+            return Err(format!("minimal DX12 render/readback mapping failed: {result:?}"));
+        }
+    }
+
+    let total_pixels = (W * H) as usize;
+    log::info!(
+        "minimal DX12 render/readback: center={pixel:?}, red_pixels={red_bytes}/{total_pixels}",
+    );
+    if red_bytes == 0 {
+        return Err("minimal DX12 render/readback produced no red pixels".to_string());
+    }
     Ok(())
 }
 

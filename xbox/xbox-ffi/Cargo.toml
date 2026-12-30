@@ -12,6 +12,10 @@ crate-type = ["staticlib"]
 [dependencies]
 gyroflow-core = { path = "../../src/core", default-features = false }
 log = "0.4"
+# Direct DX12 API access for the Phase 0 isolated render/readback diagnostic.
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "dx12", "wgsl"] }
+pollster = "0.4"
+futures-intrusive = "0.5"
 
 [profile.release]
 opt-level = 2
