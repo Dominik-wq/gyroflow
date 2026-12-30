@@ -1,0 +1,6 @@
+build/
+shell/bin/
+shell/obj/
+shell/AppPackages/
+*.pfx
+*.cer

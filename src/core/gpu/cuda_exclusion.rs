@@ -31,7 +31,7 @@ fn plugin_lock() -> Option<ExclusiveFn> {
     Some(*EXCLUSIVE.get_or_init(|| f))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
 fn lookup() -> Option<ExclusiveFn> {
     // Only finds a module already in the process; nothing is loaded or initialised.
     let lib = libloading::os::windows::Library::open_already_loaded("mdk-crm.dll").ok()?;
@@ -64,12 +64,12 @@ fn lookup() -> Option<ExclusiveFn> {
     resolve(lib.into())
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(any(gyroflow_uwp, not(any(target_os = "windows", target_os = "linux"))))]
 fn lookup() -> Option<ExclusiveFn> {
-    None // the CRM decoder develops on Metal here
+    None // the CRM decoder develops on Metal here, and UWP apps cannot load desktop plugins
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
 fn resolve(lib: libloading::Library) -> Option<ExclusiveFn> {
     // SAFETY: the plugin's exported C function, with this signature.
     let f = unsafe { *lib.get::<ExclusiveFn>(b"mdk_crm_cuda_exclusive\0").ok()? };

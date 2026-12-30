@@ -7,7 +7,7 @@ use crate::LensProfile;
 use std::path::PathBuf;
 use std::io::Read;
 
-#[cfg(any(target_os = "android", target_os = "ios", feature = "bundle-lens-profiles"))]
+#[cfg(any(target_os = "android", target_os = "ios", gyroflow_uwp, feature = "bundle-lens-profiles"))]
 static LENS_PROFILES_STATIC: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/camera_presets/profiles.cbor.gz"));
 
 #[allow(dead_code)]
@@ -80,6 +80,9 @@ impl LensProfileDatabase {
     }
 
     pub fn load_all(&mut self) {
+        #[cfg(any(target_os = "android", target_os = "ios", gyroflow_uwp, feature = "bundle-lens-profiles"))]
+        log::info!("Loading bundled lens profiles");
+        #[cfg(not(any(target_os = "android", target_os = "ios", gyroflow_uwp, feature = "bundle-lens-profiles")))]
         log::info!("Lens profiles directory: {:?}", Self::get_path());
 
         let _time = std::time::Instant::now();
@@ -194,7 +197,7 @@ impl LensProfileDatabase {
             load_from_dir(preferred_path);
         }
 
-        #[cfg(any(target_os = "android", target_os = "ios", feature = "bundle-lens-profiles"))]
+        #[cfg(any(target_os = "android", target_os = "ios", gyroflow_uwp, feature = "bundle-lens-profiles"))]
         if !bundle_loaded {
             let mut e = flate2::read::GzDecoder::new(LENS_PROFILES_STATIC);
             let mut decompressed = Vec::new();
@@ -209,7 +212,7 @@ impl LensProfileDatabase {
             }
         }
 
-        #[cfg(not(any(target_os = "android", target_os = "ios", feature = "bundle-lens-profiles")))]
+        #[cfg(not(any(target_os = "android", target_os = "ios", gyroflow_uwp, feature = "bundle-lens-profiles")))]
         {
             load_from_dir(Self::get_path());
         }

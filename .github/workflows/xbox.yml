@@ -1,0 +1,161 @@
+name: Xbox UWP Phase 0
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'xbox/**'
+      - 'src/core/**'
+      - '.github/workflows/xbox.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-msix:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CERT_PASSWORD: GyroflowDev-2026
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust nightly with rust-src
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src
+          rustup default nightly
+          rustc --version
+          cargo --version
+
+      - name: Cache Rust UWP build
+        uses: actions/cache@v4
+        with:
+          path: |
+            xbox/build/rust
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: xbox-uwp-${{ runner.os }}-${{ hashFiles('xbox/xbox-ffi/Cargo.lock', 'src/core/Cargo.toml', 'src/core/build.rs') }}
+          restore-keys: |
+            xbox-uwp-${{ runner.os }}-
+
+      - name: Build Rust xbox-ffi staticlib (UWP x64)
+        run: |
+          cargo build --release --manifest-path xbox/xbox-ffi/Cargo.toml `
+            --target x86_64-uwp-windows-msvc `
+            -Z build-std=std,panic_abort `
+            --target-dir xbox/build/rust
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item xbox/build/rust/x86_64-uwp-windows-msvc/release/gyroflow_xbox_ffi.lib |
+            Format-List FullName,Length
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore NuGet packages
+        run: |
+          msbuild xbox/shell/GyroflowXbox.csproj /nologo /t:Restore `
+            /p:Configuration=Release /p:Platform=x64 /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Create self-signed package certificate
+        id: cert
+        run: |
+          $secure = ConvertTo-SecureString -String $env:CERT_PASSWORD -Force -AsPlainText
+          $cert = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject 'CN=GyroflowDev' `
+            -FriendlyName 'Gyroflow Xbox Dev' `
+            -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -KeyExportPolicy Exportable `
+            -KeyUsage DigitalSignature `
+            -KeyAlgorithm RSA `
+            -KeyLength 2048 `
+            -HashAlgorithm SHA256 `
+            -NotAfter (Get-Date).AddYears(3)
+          $pfxDir = Join-Path $PWD 'xbox/build'
+          New-Item -ItemType Directory -Force -Path $pfxDir | Out-Null
+          $pfx = Join-Path $pfxDir 'GyroflowDev.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure | Out-Null
+          "thumbprint=$($cert.Thumbprint)" >> $env:GITHUB_OUTPUT
+          "pfx=$pfx" >> $env:GITHUB_OUTPUT
+          Write-Host "Certificate thumbprint: $($cert.Thumbprint)"
+
+      - name: Build UWP shell and package MSIX
+        run: |
+          $pkgDir = (Join-Path $PWD 'xbox/build/appx') + '\'
+          $binlog = Join-Path $PWD 'xbox/build/msbuild.binlog'
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          msbuild xbox/shell/GyroflowXbox.csproj /nologo /m:1 /v:minimal `
+            /bl:"$binlog" `
+            /p:Configuration=Release /p:Platform=x64 `
+            /p:AppxBundle=Never `
+            /p:UapAppxPackageBuildMode=SideloadOnly `
+            /p:AppxPackageSigningEnabled=true `
+            /p:PackageCertificateKeyFile="${{ steps.cert.outputs.pfx }}" `
+            /p:PackageCertificatePassword="$env:CERT_PASSWORD" `
+            /p:PackageCertificateThumbprint="${{ steps.cert.outputs.thumbprint }}" `
+            /p:AppxPackageDir="$pkgDir"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Locate package
+        id: pkg
+        run: |
+          $roots = @('xbox/build/appx', 'xbox/shell/AppPackages')
+          $packages = @()
+          foreach ($root in $roots) {
+            if (Test-Path $root) {
+              $packages += Get-ChildItem -Path $root -Recurse -File |
+                Where-Object {
+                  $_.Extension -in '.msix', '.appx' -and
+                  $_.FullName -notmatch '[\\/]Dependencies[\\/]'
+                }
+            }
+          }
+          $packages | Format-Table FullName,Length,LastWriteTime -AutoSize
+          if (-not $packages -or $packages.Count -eq 0) {
+            throw 'No .msix or .appx package was produced'
+          }
+          $pkg = $packages | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $stage = Join-Path $PWD 'xbox/build/artifact'
+          Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $pkg.FullName (Join-Path $stage 'GyroflowXbox.msix') -Force
+          $pkgRoot = Split-Path $pkg.FullName -Parent
+          $depRoot = Join-Path $pkgRoot 'Dependencies'
+          if (Test-Path $depRoot) {
+            $deps = Get-ChildItem -Path $depRoot -Recurse -File |
+              Where-Object { $_.Extension -in '.appx', '.msix' }
+            if ($deps) {
+              $depStage = Join-Path $stage 'Dependencies'
+              New-Item -ItemType Directory -Force -Path $depStage | Out-Null
+              foreach ($dep in $deps) {
+                Copy-Item $dep.FullName (Join-Path $depStage $dep.Name) -Force
+              }
+            }
+          }
+          "path=$stage" >> $env:GITHUB_OUTPUT
+          Write-Host "Selected package: $($pkg.FullName) ($($pkg.Length) bytes)"
+          Get-ChildItem -Recurse $stage | Format-Table FullName,Length -AutoSize
+
+      - name: Upload MSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GyroflowXbox-msix
+          path: ${{ steps.pkg.outputs.path }}
+          if-no-files-found: error
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            xbox/shell/obj/**/*.log
+            xbox/build/**/*.log
+            xbox/build/*.binlog
+          if-no-files-found: ignore

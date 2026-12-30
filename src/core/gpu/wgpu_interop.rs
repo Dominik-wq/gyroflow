@@ -6,10 +6,10 @@
 
 use crate::gpu::{ BufferDescription, BufferSource };
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))] use { super::wgpu_interop_vulkan::*, ash::vk };
-#[cfg(any(target_os = "windows", target_os = "linux"))]  use super::wgpu_interop_cuda::*;
+#[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(gyroflow_uwp)))] use { super::wgpu_interop_vulkan::*, ash::vk };
+#[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]  use super::wgpu_interop_cuda::*;
 #[cfg(any(target_os = "macos", target_os = "ios"))]      use super::wgpu_interop_metal::*;
-#[cfg(target_os = "windows")]                            use { super::wgpu_interop_directx::*, windows::{ Win32::Graphics::Direct3D11::*, core::Interface } };
+#[cfg(all(target_os = "windows", not(gyroflow_uwp)))]    use { super::wgpu_interop_directx::*, windows::{ Win32::Graphics::Direct3D11::*, core::Interface } };
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2::{ rc::Retained, runtime::ProtocolObject };
@@ -26,9 +26,9 @@ unsafe impl Send for SendableMetalTexture {}
 unsafe impl Sync for SendableMetalTexture {}
 
 pub enum NativeTexture {
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
     Cuda(CudaSharedMemory),
-    #[cfg(target_os = "windows")]
+    #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
     D3D11(DirectX11SharedTexture),
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     Metal(SendableMetalTexture)
@@ -129,7 +129,7 @@ pub fn init_texture(device: &wgpu::Device, backend: wgpu::Backend, buf: &BufferD
                 }
             }
         },
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
         BufferSource::CUDABuffer { .. } => {
             match backend {
                 wgpu::Backend::Vulkan => {
@@ -150,7 +150,7 @@ pub fn init_texture(device: &wgpu::Device, backend: wgpu::Backend, buf: &BufferD
                         }
                     }
                 },
-                #[cfg(target_os = "windows")]
+                #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
                 wgpu::Backend::Dx12 => {
                     let use_buffer_directly = false;
                     let size = if use_buffer_directly {
@@ -191,7 +191,7 @@ pub fn init_texture(device: &wgpu::Device, backend: wgpu::Backend, buf: &BufferD
                 }
             }
         },
-        #[cfg(target_os = "windows")]
+        #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
         BufferSource::DirectX11 { texture, device: d3d11_device, device_context } => {
             unsafe {
                 let d3d11_device = ID3D11Device::from_raw_borrowed(&d3d11_device).unwrap(); // TODO: unwrap
@@ -232,7 +232,7 @@ pub fn init_texture(device: &wgpu::Device, backend: wgpu::Backend, buf: &BufferD
                 }
             }
         },
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(gyroflow_uwp)))]
         BufferSource::Vulkan { texture, device: vk_device, instance, .. } => {
             use ash::vk::Handle;
 
@@ -294,7 +294,7 @@ pub fn handle_input_texture(device: &wgpu::Device, buf: &BufferDescription, queu
                 size,
             );
         },
-        #[cfg(target_os = "windows")]
+        #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
         BufferSource::DirectX11 { texture, device_context, .. } => {
             unsafe {
                 if let Some(NativeTexture::D3D11(i)) = &in_texture.native_texture {
@@ -302,7 +302,7 @@ pub fn handle_input_texture(device: &wgpu::Device, buf: &BufferDescription, queu
                 }
             }
         },
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
         BufferSource::CUDABuffer { buffer } => {
             super::wgpu_interop_cuda::cuda_synchronize();
             if let Some(NativeTexture::Cuda(cuda_mem)) = &in_texture.native_texture {
@@ -335,7 +335,7 @@ pub fn handle_input_texture(device: &wgpu::Device, buf: &BufferDescription, queu
                 );
             }
         },
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(gyroflow_uwp)))]
         BufferSource::Vulkan { texture, .. } => {
             if buf.texture_copy {
                 use ash::vk::Handle;
@@ -402,7 +402,7 @@ pub fn handle_output_texture(device: &wgpu::Device, buf: &BufferDescription, _qu
                 size
             );
         },
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
         BufferSource::CUDABuffer { buffer } => {
             if let Some(out_buf) = &out_texture.wgpu_buffer {
                 if let Some(out_tex) = &out_texture.wgpu_texture {
@@ -426,7 +426,7 @@ pub fn handle_output_texture(device: &wgpu::Device, buf: &BufferDescription, _qu
                 );
             }
         },
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(gyroflow_uwp)))]
         BufferSource::Vulkan { texture, .. } => {
             if buf.texture_copy {
                 use ash::vk::Handle;
@@ -482,13 +482,14 @@ pub fn handle_output_texture(device: &wgpu::Device, buf: &BufferDescription, _qu
 
 /// Wraps a texture made with the GPU's own API as a wgpu texture. The producer's content is in it, so wgpu is told to take
 /// it as initialized (`cleared`) and doesn't clear it before the first read
+#[cfg_attr(gyroflow_uwp, allow(dead_code))]
 pub(crate) unsafe fn texture_from_hal<A: wgpu::hal::Api>(device: &wgpu::Device, texture: A::Texture, desc: &wgpu::TextureDescriptor, state: wgpu::TextureUses) -> wgpu::Texture {
     unsafe { device.create_texture_from_hal::<A>(texture, desc, state, true) }
 }
 
 pub fn handle_output_texture_post(device: &wgpu::Device, buf: &BufferDescription, out_texture: &TextureHolder, format: wgpu::TextureFormat, _sub_index: Option<wgpu::SubmissionIndex>) {
     match &buf.data {
-        #[cfg(target_os = "windows")]
+        #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
         BufferSource::DirectX11 { texture, device_context, .. } => {
             let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
 
@@ -499,7 +500,7 @@ pub fn handle_output_texture_post(device: &wgpu::Device, buf: &BufferDescription
                 }
             }
         },
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
         BufferSource::CUDABuffer { buffer } => {
             let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
             if let Some(NativeTexture::Cuda(cuda_mem)) = &out_texture.native_texture {
@@ -513,7 +514,7 @@ pub fn handle_output_texture_post(device: &wgpu::Device, buf: &BufferDescription
             }
             super::wgpu_interop_cuda::cuda_synchronize();
         },
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(gyroflow_uwp)))]
         BufferSource::Vulkan { .. } => {
             let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
         },

@@ -1,0 +1,18 @@
+[package]
+name = "gyroflow-xbox-ffi"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "gyroflow_xbox_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+gyroflow-core = { path = "../../src/core", default-features = false }
+log = "0.4"
+
+[profile.release]
+opt-level = 2
+panic = "abort"

@@ -71,8 +71,11 @@ impl Drop for WgpuWrapper {
 /// PC with an NVIDIA and an AMD GPU the AMD one crashed the app at the start, in that (inferred: it takes the other
 /// driver's per-thread context for its own). Every such GPU has a Vulkan or DX12 driver too, and for one with only
 /// OpenGL there's `GL_INSTANCE`
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
 const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::DX12);
+/// UWP apps can only use DX12 (Vulkan is unavailable in the AppContainer).
+#[cfg(gyroflow_uwp)]
+const BACKENDS: wgpu::Backends = wgpu::Backends::DX12;
 #[cfg(not(target_os = "windows"))]
 const BACKENDS: wgpu::Backends = wgpu::Backends::all();
 
@@ -89,7 +92,7 @@ lazy_static::lazy_static! {
 }
 /// OpenGL, made only when `INSTANCE` has no GPU adapter (see `BACKENDS`). Not in `lazy_static!`: it puts the `cfg` on
 /// the type it makes but not on that type's impls, which then fail to build elsewhere
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
 static GL_INSTANCE: std::sync::LazyLock<Mutex<wgpu::Instance>> = std::sync::LazyLock::new(|| Mutex::new(instance_with(wgpu::Backends::GL)));
 
 const EXCLUSIONS: &[&'static str] = &["Microsoft Basic Render Driver"];
@@ -100,7 +103,7 @@ impl WgpuWrapper {
             let devices = std::panic::catch_unwind(|| -> Vec<Adapter> {
                 let usable = |all: Vec<Adapter>| all.into_iter().filter(|x| !EXCLUSIONS.iter().any(|e| x.get_info().name.contains(e)));
                 let adapters: Vec<Adapter> = usable(pollster::block_on(INSTANCE.lock().enumerate_adapters(BACKENDS))).collect();
-                #[cfg(target_os = "windows")]
+                #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
                 if !adapters.iter().any(|a| a.get_info().device_type != wgpu::DeviceType::Cpu) {
                     return adapters.into_iter().chain(usable(pollster::block_on(GL_INSTANCE.lock().enumerate_adapters(wgpu::Backends::GL)))).collect();
                 }
@@ -182,7 +185,7 @@ impl WgpuWrapper {
     /// may be just the one adapter of `initialize_context`, while a host renders on each GPU, on a thread per GPU
     /// (Premiere's export, Resolve). None when no Vulkan adapter is that GPU (in TCC mode, or without a Vulkan driver),
     /// for `wgpu_interop_cuda::through_host`
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
     pub fn cuda_adapter() -> Option<Adapter> {
         use super::wgpu_interop_cuda::{ current_device_uuid, vulkan_device_uuid, uuid_string };
         // Per GPU, also without one, so a render doesn't list the adapters on every frame
@@ -215,7 +218,7 @@ impl WgpuWrapper {
             apply_limit_buckets: false,
         };
         let adapter = pollster::block_on(instance.request_adapter(&options)).ok();
-        #[cfg(target_os = "windows")]
+        #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
         let adapter = if adapter.as_ref().is_some_and(|a| a.get_info().device_type != wgpu::DeviceType::Cpu) {
             adapter
         } else {
@@ -249,7 +252,7 @@ impl WgpuWrapper {
         if !adapter_initialized { Self::initialize_context(); }
 
         let adapter = match &buffers.input.data {
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
             BufferSource::CUDABuffer { .. } => Some(Self::cuda_adapter().ok_or_else(|| {
                 WgpuError::NoAdapterForCudaDevice(super::wgpu_interop_cuda::current_device_uuid().map(|x| super::wgpu_interop_cuda::uuid_string(&x)).unwrap_or_default())
             })?),
@@ -685,13 +688,13 @@ pub fn is_buffer_supported(buffers: &Buffers) -> bool {
         BufferSource::None           => false,
         BufferSource::Cpu     { .. } => true,
         BufferSource::OpenGL  { .. } => false,
-        #[cfg(target_os = "windows")]
+        #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
         BufferSource::DirectX11 { .. } => true,
         #[cfg(feature = "use-opencl")]
         BufferSource::OpenCL  { .. } => false,
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(gyroflow_uwp)))]
         BufferSource::Vulkan  { .. } => true,
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
         BufferSource::CUDABuffer{ .. } => true,
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         BufferSource::Metal { .. } | BufferSource::MetalBuffer { .. } => true,
@@ -699,7 +702,7 @@ pub fn is_buffer_supported(buffers: &Buffers) -> bool {
     }
 }
 
-#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+#[cfg(all(test, any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
 mod tests {
     use super::*;
     use super::super::wgpu_interop_cuda::{ current_device_uuid, vulkan_device_uuid };

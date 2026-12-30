@@ -6,10 +6,10 @@ pub mod opencl;
 pub mod wgpu;
 
 pub mod wgpu_interop;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))] pub mod wgpu_interop_vulkan;
+#[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(gyroflow_uwp)))] pub mod wgpu_interop_vulkan;
 #[cfg(any(target_os = "macos", target_os = "ios"))]      pub mod wgpu_interop_metal;
-#[cfg(target_os = "windows")]                            pub mod wgpu_interop_directx;
-#[cfg(any(target_os = "windows", target_os = "linux"))]  pub mod wgpu_interop_cuda;
+#[cfg(all(target_os = "windows", not(gyroflow_uwp)))]    pub mod wgpu_interop_directx;
+#[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]  pub mod wgpu_interop_cuda;
 pub mod cuda_exclusion;
 
 pub mod drawing;
@@ -38,7 +38,7 @@ pub enum BufferSource<'a> {
         texture: ocl::ffi::cl_mem,
         queue: ocl::ffi::cl_command_queue
     },
-    #[cfg(target_os = "windows")]
+    #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
     DirectX11 {
         texture: *mut std::ffi::c_void, // ID3D11Texture2D*
         device: *mut std::ffi::c_void, // ID3D11Device*
@@ -48,7 +48,7 @@ pub enum BufferSource<'a> {
         texture: u32, // GLuint
         context: *mut std::ffi::c_void, // OpenGL context pointer
     },
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(gyroflow_uwp)))]
     Vulkan {
         texture: u64,
         device: u64,
@@ -65,7 +65,7 @@ pub enum BufferSource<'a> {
         buffer: *mut std::ffi::c_void,
         command_queue: *mut std::ffi::c_void,
     },
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
     CUDABuffer {
         buffer: *mut std::ffi::c_void // Cudeviceptr
     },
@@ -114,7 +114,7 @@ impl<'a> BufferDescription<'a> {
                 }
                 hasher.write_u64(*context as u64);
             }
-            #[cfg(target_os = "windows")]
+            #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
             BufferSource::DirectX11 { texture, device, device_context } => {
                 if !self.texture_copy {
                     hasher.write_u64(*texture as u64);
@@ -122,7 +122,7 @@ impl<'a> BufferDescription<'a> {
                 hasher.write_u64(*device as u64);
                 hasher.write_u64(*device_context as u64);
             },
-            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            #[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(gyroflow_uwp)))]
             BufferSource::Vulkan { texture, instance, device, physical_device } => {
                 if !self.texture_copy {
                     hasher.write_u64(*texture);
@@ -131,7 +131,7 @@ impl<'a> BufferDescription<'a> {
                 hasher.write_u64(*device);
                 hasher.write_u64(*physical_device);
             },
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
             BufferSource::CUDABuffer { buffer } => {
                 if !self.texture_copy {
                     hasher.write_u64(*buffer as u64);

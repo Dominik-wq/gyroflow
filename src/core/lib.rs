@@ -1176,7 +1176,7 @@ impl StabilizationManager {
 
     pub fn process_pixels<T: PixelType>(&self, mut timestamp_us: i64, frame: Option<usize>, buffers: &mut Buffers) -> Result<stabilization::ProcessedInfo, GyroflowCoreError> {
         // A frame of a GPU which wgpu can't share the CUDA memory with: on a copy in the host memory
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(all(any(target_os = "windows", target_os = "linux"), not(gyroflow_uwp)))]
         if gpu::wgpu_interop_cuda::needs_host_copy(buffers) {
             return gpu::wgpu_interop_cuda::through_host(buffers, |buffers| self.process_pixels::<T>(timestamp_us, frame, buffers));
         }

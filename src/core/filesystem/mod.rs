@@ -516,6 +516,7 @@ pub fn open_file(url: &str, writing: bool, truncate: bool) -> Result<FileWrapper
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FileId(FileIdRepr);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(gyroflow_uwp, allow(dead_code))]
 enum FileIdRepr {
     /// Where the ID comes from, the device or volume, and the inode or file ID
     Id(u8, u64, u128),
@@ -541,7 +542,7 @@ fn system_file_id(file: &File) -> Result<Option<FileIdRepr>> {
 /// doesn't give those (exFAT, FAT), the 64-bit file index of `BY_HANDLE_FILE_INFORMATION`. One volume always gives the same
 /// kind, and the kind is part of the ID, so the two are never compared. A file ID of 0 isn't one: some network filesystems
 /// give 0 for every file
-#[cfg(windows)]
+#[cfg(all(windows, not(gyroflow_uwp)))]
 fn system_file_id(file: &File) -> Result<Option<FileIdRepr>> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::{ Foundation::HANDLE, Storage::FileSystem::* };
@@ -558,8 +559,9 @@ fn system_file_id(file: &File) -> Result<Option<FileIdRepr>> {
     let id = (info.nFileIndexHigh as u128) << 32 | info.nFileIndexLow as u128;
     Ok((id != 0).then_some(FileIdRepr::Id(2, info.dwVolumeSerialNumber as u64, id)))
 }
-#[cfg(not(any(unix, windows)))]
+#[cfg(any(gyroflow_uwp, not(any(unix, windows))))]
 fn system_file_id(_file: &File) -> Result<Option<FileIdRepr>> {
+    // UWP has no access to desktop `windows` crate APIs; files on a removable volume are identified by path instead
     Ok(None)
 }
 /// The identity of the file at `url`, `None` when there's no file there
@@ -576,7 +578,7 @@ pub fn path_id(path: &Path) -> Result<(FileId, Option<u64>)> {
         let m = std::fs::metadata(path)?;
         Ok((FileId(FileIdRepr::Id(0, m.dev(), m.ino() as u128)), Some(m.nlink())))
     }
-    #[cfg(windows)]
+    #[cfg(all(windows, not(gyroflow_uwp)))]
     {
         use std::os::windows::{ fs::OpenOptionsExt, io::AsRawHandle };
         use windows::Win32::{ Foundation::HANDLE, Storage::FileSystem::* };
@@ -590,7 +592,7 @@ pub fn path_id(path: &Path) -> Result<(FileId, Option<u64>)> {
             None => FileIdRepr::Path(std::fs::canonicalize(path)?)
         }), links))
     }
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(any(gyroflow_uwp, not(any(unix, windows))))]
     {
         Ok((FileId(FileIdRepr::Path(std::fs::canonicalize(path)?)), None))
     }
@@ -711,7 +713,7 @@ pub fn file_target(path: &Path, overwrite: Overwrite, display: &dyn Fn() -> Stri
     if let Err(e) = OpenOptions::new().write(true).open(path) {
         return Err(if is_busy(&e) { OutputError::Busy(display()) } else { OutputError::CantWrite(display(), e) });
     }
-    #[cfg(windows)]
+    #[cfg(all(windows, not(gyroflow_uwp)))]
     if overwrite == Overwrite::Rename && let Err(e) = can_be_replaced(path) {
         return Err(if is_busy(&e) { OutputError::Busy(display()) } else { OutputError::CantReplace(display(), e) });
     }
@@ -828,7 +830,7 @@ fn reuse_temp(path: &Path) -> Option<File> {
 /// Locks `file` as a temporary output that's being written, for as long as it's open, or the process runs: `Ok(false)` where
 /// another holds the lock. On Unix it's `flock`'s, which only other locks heed. A lock on Windows keeps every other handle from
 /// the bytes it covers, as the one FFmpeg writes through, so it covers a byte past any data: at 2^62
-#[cfg(windows)]
+#[cfg(all(windows, not(gyroflow_uwp)))]
 fn try_lock_temp(file: &File) -> std::io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::{ Foundation::{ HANDLE, ERROR_LOCK_VIOLATION }, Storage::FileSystem::*, System::IO::OVERLAPPED };
@@ -843,7 +845,7 @@ fn try_lock_temp(file: &File) -> std::io::Result<bool> {
         }
     }
 }
-#[cfg(not(windows))]
+#[cfg(any(gyroflow_uwp, not(windows)))]
 fn try_lock_temp(file: &File) -> std::io::Result<bool> {
     match file.try_lock() {
         Ok(()) => Ok(true),
@@ -857,7 +859,7 @@ fn try_lock_temp(file: &File) -> std::io::Result<bool> {
 fn publish(temp: &Path, target: &Path, url: &str) -> std::result::Result<(), OutputError> {
     start_accessing_url(url, false);
     let ret = std::fs::rename(temp, target).map_err(|e| {
-        #[cfg(windows)]
+        #[cfg(all(windows, not(gyroflow_uwp)))]
         if can_be_replaced(target).is_err_and(|e| is_busy(&e)) {
             return OutputError::Busy(display_url(url));
         }
@@ -945,16 +947,16 @@ fn linked_file(path: &Path) -> std::io::Result<PathBuf> {
 
 /// Whether `e` is a sharing violation: a program has the file open without sharing what was asked for
 fn is_busy(e: &std::io::Error) -> bool {
-    #[cfg(windows)]
+    #[cfg(all(windows, not(gyroflow_uwp)))]
     { e.raw_os_error() == Some(windows::Win32::Foundation::ERROR_SHARING_VIOLATION.0 as i32) }
-    #[cfg(not(windows))]
+    #[cfg(any(gyroflow_uwp, not(windows)))]
     { let _ = e; false }
 }
 
 /// Whether the file `path` can be replaced by a rename: opening it to delete it fails as the rename would, where a program
 /// has it open without letting it be deleted (a sharing violation: the C runtime's `open`, and so FFmpeg, opens files so) or
 /// it can't be deleted. A read-only file can be opened so, and it's refused for its writing
-#[cfg(windows)]
+#[cfg(all(windows, not(gyroflow_uwp)))]
 fn can_be_replaced(path: &Path) -> std::io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows::Win32::Storage::FileSystem::*;

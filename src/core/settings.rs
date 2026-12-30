@@ -1,22 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2024 Adrian <adrian.eddy at gmail>
 
-use app_dirs2::{ AppDataType, AppInfo };
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::{ Arc, atomic::{ AtomicUsize, Ordering::SeqCst } };
 use std::path::PathBuf;
 
+/// Writable directory for settings and cached lens profiles. UWP has no `%APPDATA%` (and
+/// `app_dirs2` uses desktop Win32 APIs), so the host passes the package's local folder before
+/// the first settings access.
+static DATA_DIR_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_data_dir(path: PathBuf) {
+    let _ = DATA_DIR_OVERRIDE.set(path);
+}
+
 pub fn data_dir() -> PathBuf {
     static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
     PATH.get_or_init(|| {
-        let mut path = app_dirs2::get_app_dir(AppDataType::UserData, &AppInfo { name: "Gyroflow", author: "Gyroflow" }, "").unwrap();
-        if path.file_name().unwrap() == path.parent().unwrap().file_name().unwrap() {
-            path = path.parent().unwrap().to_path_buf();
-        }
+        #[cfg(gyroflow_uwp)]
+        let path = DATA_DIR_OVERRIDE.get().cloned().unwrap_or_else(|| std::env::temp_dir().join("Gyroflow"));
 
-        #[cfg(target_os = "windows")]
+        #[cfg(not(gyroflow_uwp))]
+        #[allow(unused_mut)]
+        let mut path = {
+            use app_dirs2::{ AppDataType, AppInfo };
+            let mut path = app_dirs2::get_app_dir(AppDataType::UserData, &AppInfo { name: "Gyroflow", author: "Gyroflow" }, "").unwrap();
+            if path.file_name().unwrap() == path.parent().unwrap().file_name().unwrap() {
+                path = path.parent().unwrap().to_path_buf();
+            }
+            path
+        };
+
+        #[cfg(all(target_os = "windows", not(gyroflow_uwp)))]
         unsafe {
             use windows::Win32::UI::Shell::*;
             use std::os::windows::ffi::OsStringExt;
