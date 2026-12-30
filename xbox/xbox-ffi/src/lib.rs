@@ -43,7 +43,10 @@ static LOGGER: CallbackLogger = CallbackLogger;
 fn init_logger() {
     LOGGER_INIT.call_once(|| {
         let _ = log::set_logger(&LOGGER);
-        log::set_max_level(log::LevelFilter::Debug);
+        // Keep release/Phase 0 reports readable. Naga/WGPU Debug output can be
+        // hundreds of thousands of lines and push the useful FFI results out
+        // of the 512 KB engine log buffer.
+        log::set_max_level(log::LevelFilter::Info);
     });
 }
 
