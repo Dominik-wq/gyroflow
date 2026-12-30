@@ -196,6 +196,10 @@ fn run_wgpu_frame_test() -> Result<(), String> {
     params.output_rect = [0, 0, width as i32, height as i32];
     params.max_pixel_value = 1.0;
     params.pixel_value_limit = 1.0;
+    params.safe_area_rect = [0.0, 0.0, width as f32, height as f32];
+    params.canvas_scale = 1.0;
+    params.lens_correction_amount = 1.0;
+    params.field_limit = std::f32::consts::FRAC_PI_2;
 
     let mut buffers = Buffers {
         input: BufferDescription {
@@ -238,13 +242,21 @@ fn run_wgpu_frame_test() -> Result<(), String> {
         return Err("WgpuWrapper::undistort_image returned false".into());
     }
     let nonzero = output.iter().filter(|&&b| b != 0).count();
+    let sample_pixels: Vec<[u8; 4]> = [0, 1, 31, 32, 63]
+        .iter()
+        .flat_map(|&y| [0, 1, 31, 32, 63].map(|x| {
+            let i = y * stride + x * 4;
+            [output[i], output[i + 1], output[i + 2], output[i + 3]]
+        }))
+        .collect();
     log::info!(
-        "wgpu frame test: {width}x{height}, nonzero output bytes: {}/{}",
+        "wgpu frame test: {width}x{height}, nonzero output bytes: {}/{}, samples: {:?}",
         nonzero,
-        output.len()
+        output.len(),
+        sample_pixels
     );
     if nonzero == 0 {
-        return Err("wgpu frame output is all zeros".into());
+        return Err("wgpu frame output is all zeros (shader/render/readback gave no data)".into());
     }
     Ok(())
 }
