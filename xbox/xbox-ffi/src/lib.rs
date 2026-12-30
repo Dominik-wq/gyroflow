@@ -164,8 +164,9 @@ fn run_self_test() -> Result<(), String> {
         }
     }
 
-    // Isolate the DX12 render-target and texture-to-CPU readback first.
+    // Isolate DX12 render-target/readback and RGBA8 texture upload first.
     run_wgpu_minimal_render_test()?;
+    run_wgpu_minimal_texture_test()?;
 
     // One synthetic frame through the Gyroflow wgpu compute/render kernel.
     run_wgpu_frame_test()?;
@@ -333,7 +334,7 @@ fn run_wgpu_minimal_render_test() -> Result<(), String> {
     log::info!("minimal DX12 render/readback poll: {:?}", poll_result);
 
     let mut pixel = [0u8; 4];
-    let mut red_bytes;
+    let red_bytes;
     match pollster::block_on(receiver.receive()) {
         Some(Ok(())) => {
             let data = slice.get_mapped_range().map_err(|e| format!("minimal DX12 test: get_mapped_range failed: {e:?}"))?;
@@ -354,6 +355,125 @@ fn run_wgpu_minimal_render_test() -> Result<(), String> {
     );
     if red_bytes == 0 {
         return Err("minimal DX12 render/readback produced no red pixels".to_string());
+    }
+    Ok(())
+}
+
+fn run_wgpu_minimal_texture_test() -> Result<(), String> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::DX12,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        ..Default::default()
+    }))
+    .map_err(|e| format!("minimal texture test: no adapter: {e:?}"))?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("gyroflow-xbox-minimal-texture-test"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        default_queue: wgpu::QueueDescriptor { label: Some("gyroflow-xbox-minimal-texture-test") },
+    }))
+    .map_err(|e| format!("minimal texture test: request_device failed: {e:?}"))?;
+
+    const W: u32 = 64;
+    const H: u32 = 64;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("minimal-input-texture"),
+        size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
+        view_formats: &[],
+    });
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("minimal-texture-readback"),
+        size: (W * H * 4) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let pixels = vec![200u8; (W * H * 4) as usize];
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &pixels,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(W * 4),
+            rows_per_image: Some(H),
+        },
+        wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+    );
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("minimal-texture-copy"),
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(W * 4),
+                rows_per_image: Some(H),
+            },
+        },
+        wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+    );
+    let submission = queue.submit([encoder.finish()]);
+
+    let slice = staging.slice(..);
+    let (sender, receiver) = futures_intrusive::channel::shared::oneshot_channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
+    let poll_result = device.poll(wgpu::PollType::Wait { submission_index: submission.into(), timeout: None });
+
+    let mut first = [0u8; 4];
+    let mut center = [0u8; 4];
+    let mut nonzero;
+    match pollster::block_on(receiver.receive()) {
+        Some(Ok(())) => {
+            let data = slice.get_mapped_range()
+                .map_err(|e| format!("minimal texture test: get_mapped_range failed: {e:?}"))?;
+            first.copy_from_slice(&data[0..4]);
+            let i = ((H as usize / 2) * (W as usize * 4)) + (W as usize / 2) * 4;
+            center.copy_from_slice(&data[i..i + 4]);
+            nonzero = data.iter().filter(|&&b| b != 0).count();
+            drop(data);
+            staging.unmap();
+        }
+        result => {
+            return Err(format!("minimal texture test: mapping failed: {result:?}"));
+        }
+    }
+
+    let total = (W * H * 4) as usize;
+    log::info!(
+        "minimal DX12 texture upload/readback poll: {:?}; first={first:?}, center={center:?}, nonzero={nonzero}/{total}",
+        poll_result
+    );
+    if nonzero == 0 || center != [200, 200, 200, 200] {
+        return Err("minimal DX12 texture upload/readback produced invalid RGBA".to_string());
     }
     Ok(())
 }
